@@ -115,38 +115,48 @@ class _CardGlowState extends State<CardGlow>
   Widget build(BuildContext context) {
     final tilt = context.dependOnInheritedWidgetOfExactType<_CardLight>()?.tilt;
     final motion = !MediaQuery.disableAnimationsOf(context);
+    final hover = motion && defaultTargetPlatform == TargetPlatform.windows;
     final colors = Theme.of(context).colorScheme;
-    return Listener(
-      onPointerDown: motion
+    return MouseRegion(
+      onHover: hover
           ? (event) {
               _touch.value = event.localPosition;
-              _shine.forward();
+              if (_shine.status != AnimationStatus.completed) _shine.forward();
             }
           : null,
-      onPointerMove: motion
-          ? (event) => _touch.value = event.localPosition
-          : null,
-      onPointerUp: motion ? (_) => _shine.reverse() : null,
-      onPointerCancel: motion ? (_) => _shine.reverse() : null,
-      child: Stack(
-        fit: StackFit.passthrough,
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: RepaintBoundary(
-                child: CustomPaint(
-                  painter: _GlowPainter(
-                    colors,
-                    motion ? tilt : null,
-                    _touch,
-                    motion ? _shine : null,
+      onExit: hover ? (_) => _shine.reverse() : null,
+      child: Listener(
+        onPointerDown: motion
+            ? (event) {
+                _touch.value = event.localPosition;
+                _shine.forward();
+              }
+            : null,
+        onPointerMove: motion
+            ? (event) => _touch.value = event.localPosition
+            : null,
+        onPointerUp: motion ? (_) => _shine.reverse() : null,
+        onPointerCancel: motion ? (_) => _shine.reverse() : null,
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: _GlowPainter(
+                      colors,
+                      motion ? tilt : null,
+                      _touch,
+                      motion ? _shine : null,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          widget.child,
-        ],
+            widget.child,
+          ],
+        ),
       ),
     );
   }

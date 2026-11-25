@@ -9,7 +9,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart'
+    show databaseFactoryFfi, sqfliteFfiInit;
 
 import 'collection_controller.dart';
 import 'app_updates.dart';
@@ -245,8 +248,19 @@ class _StartupState extends State<_Startup> {
 
   Future<void> _open() async {
     try {
-      final path = await getDatabasesPath();
-      final db = await databaseFactory.openDatabase(
+      final String path;
+      final DatabaseFactory factory;
+      if (Platform.isWindows) {
+        sqfliteFfiInit();
+        factory = databaseFactoryFfi;
+        final directory = await getApplicationSupportDirectory();
+        await directory.create(recursive: true);
+        path = directory.path;
+      } else {
+        factory = databaseFactory;
+        path = await factory.getDatabasesPath();
+      }
+      final db = await factory.openDatabase(
         '$path/collection.db',
         options: CollectionStore.options,
       );
@@ -277,7 +291,10 @@ class _StartupState extends State<_Startup> {
   Widget build(BuildContext context) {
     final controller = _controller;
     if (controller != null) {
-      return CollectionPage(controller: controller, acceptShares: true);
+      return CollectionPage(
+        controller: controller,
+        acceptShares: Platform.isAndroid,
+      );
     }
     return Scaffold(
       body: Center(

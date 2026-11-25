@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:animations/animations.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sqflite/sqflite.dart';
@@ -11,6 +12,7 @@ import 'appearance.dart';
 import 'card_glow.dart';
 import 'collection_chrome.dart';
 import 'collection_controller.dart';
+import 'collection_files.dart';
 import 'collection_models.dart';
 import 'collection_store.dart';
 import 'collection_transfer.dart';
@@ -96,6 +98,7 @@ class CollectionPage extends StatefulWidget {
 class _CollectionPageState extends State<CollectionPage>
     with SingleTickerProviderStateMixin {
   final _search = TextEditingController();
+  final _searchFocus = FocusNode();
   final _scroll = ScrollController();
   late final _tabMotion = AnimationController(
     vsync: this,
@@ -166,6 +169,7 @@ class _CollectionPageState extends State<CollectionPage>
   void dispose() {
     if (widget.acceptShares) _shares.setMethodCallHandler(null);
     _search.dispose();
+    _searchFocus.dispose();
     _scroll.dispose();
     _tabMotion.dispose();
     super.dispose();
@@ -345,11 +349,14 @@ class _CollectionPageState extends State<CollectionPage>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ListenableBuilder(
+    final desktop = defaultTargetPlatform == TargetPlatform.windows;
+    final sidebar = desktop && MediaQuery.sizeOf(context).width >= 960;
+    final layout = ListenableBuilder(
       listenable: controller,
       builder: (context, _) => Scaffold(
-        extendBody: true,
-        bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+        extendBody: !sidebar,
+        bottomNavigationBar:
+            sidebar || MediaQuery.viewInsetsOf(context).bottom > 0
             ? null
             : CollectionDock(
                 selected: controller.prompts ? 1 : 0,
@@ -404,96 +411,133 @@ class _CollectionPageState extends State<CollectionPage>
         body: SafeArea(
           top: false,
           bottom: false,
-          child: _ReadingWidth(
-            child: Builder(
-              builder: (context) {
-                final entries = controller.entries;
-                final loading = controller.loading;
-                final error = controller.loadError;
-                final list = ListView.builder(
-                  controller: _scroll,
-                  findChildIndexCallback: (key) {
-                    if (key is! ValueKey<int>) return null;
-                    final index = entries.indexWhere(
-                      (entry) => entry.id == key.value,
-                    );
-                    return index < 0 ? null : index + 1;
-                  },
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    10,
-                    16,
-                    24 + MediaQuery.paddingOf(context).bottom,
-                  ),
-                  itemCount:
-                      1 +
-                      (entries.isEmpty || error != null ? 1 : entries.length),
-                  itemBuilder: (context, index) {
-                    if (index == 0) return _header(context);
-                    if (error != null) {
-                      return _Empty(
-                        icon: Icons.sync_problem_rounded,
-                        title: error,
-                        action: TextButton(
-                          onPressed: controller.refresh,
-                          child: const Text('重试'),
+          child: Row(
+            children: [
+              if (sidebar)
+                _CollectionSidebar(
+                  selected: controller.prompts ? 1 : 0,
+                  onSelect: _selectCollection,
+                  onBackup: controller.loading
+                      ? null
+                      : () => Navigator.push<void>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => _BackupPage(controller: controller),
+                          ),
+                        ),
+                ),
+              Expanded(
+                child: _ReadingWidth(
+                  child: Builder(
+                    builder: (context) {
+                      final entries = controller.entries;
+                      final loading = controller.loading;
+                      final error = controller.loadError;
+                      final list = ListView.builder(
+                        controller: _scroll,
+                        findChildIndexCallback: (key) {
+                          if (key is! ValueKey<int>) return null;
+                          final index = entries.indexWhere(
+                            (entry) => entry.id == key.value,
+                          );
+                          return index < 0 ? null : index + 1;
+                        },
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          10,
+                          16,
+                          24 + MediaQuery.paddingOf(context).bottom,
+                        ),
+                        itemCount:
+                            1 +
+                            (entries.isEmpty || error != null
+                                ? 1
+                                : entries.length),
+                        itemBuilder: (context, index) {
+                          if (index == 0) return _header(context);
+                          if (error != null) {
+                            return _Empty(
+                              icon: Icons.sync_problem_rounded,
+                              title: error,
+                              action: TextButton(
+                                onPressed: controller.refresh,
+                                child: const Text('重试'),
+                              ),
+                            );
+                          }
+                          if (entries.isEmpty) {
+                            return _CollectionSwap(
+                              child: loading
+                                  ? const Padding(
+                                      padding: EdgeInsets.all(24),
+                                      child: Center(
+                                        child: CircularProgressIndicator(),
+                                      ),
+                                    )
+                                  : _Empty(
+                                      key: ValueKey(controller.filtered),
+                                      icon: controller.filtered
+                                          ? Icons.search_off_rounded
+                                          : Icons.layers_outlined,
+                                      title: controller.filtered
+                                          ? '没有匹配的收藏'
+                                          : '收藏库还是空的',
+                                      description: controller.filtered
+                                          ? '试试其他关键词，或清除当前筛选。'
+                                          : controller.prompts
+                                          ? '粘贴提示词，自动整理用途与标签。'
+                                          : '把想留存的工具、开源项目、文章或视频加进来。',
+                                      action: controller.filtered
+                                          ? TextButton(
+                                              onPressed: () {
+                                                _search.clear();
+                                                controller.clearFilters();
+                                              },
+                                              child: const Text('清除筛选'),
+                                            )
+                                          : null,
+                                    ),
+                            );
+                          }
+                          final entry = entries[index - 1];
+                          return Padding(
+                            key: ValueKey(entry.id),
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: _collectionCard(context, entry),
+                          );
+                        },
+                      );
+                      if (MediaQuery.disableAnimationsOf(context)) return list;
+                      return FadeTransition(
+                        opacity: _tabFade,
+                        child: SlideTransition(
+                          position: _tabOffset,
+                          child: list,
                         ),
                       );
-                    }
-                    if (entries.isEmpty) {
-                      return _CollectionSwap(
-                        child: loading
-                            ? const Padding(
-                                padding: EdgeInsets.all(24),
-                                child: Center(
-                                  child: CircularProgressIndicator(),
-                                ),
-                              )
-                            : _Empty(
-                                key: ValueKey(controller.filtered),
-                                icon: controller.filtered
-                                    ? Icons.search_off_rounded
-                                    : Icons.layers_outlined,
-                                title: controller.filtered
-                                    ? '没有匹配的收藏'
-                                    : '收藏库还是空的',
-                                description: controller.filtered
-                                    ? '试试其他关键词，或清除当前筛选。'
-                                    : controller.prompts
-                                    ? '粘贴提示词，自动整理用途与标签。'
-                                    : '把想留存的工具、开源项目、文章或视频加进来。',
-                                action: controller.filtered
-                                    ? TextButton(
-                                        onPressed: () {
-                                          _search.clear();
-                                          controller.clearFilters();
-                                        },
-                                        child: const Text('清除筛选'),
-                                      )
-                                    : null,
-                              ),
-                      );
-                    }
-                    final entry = entries[index - 1];
-                    return Padding(
-                      key: ValueKey(entry.id),
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _collectionCard(context, entry),
-                    );
-                  },
-                );
-                if (MediaQuery.disableAnimationsOf(context)) return list;
-                return FadeTransition(
-                  opacity: _tabFade,
-                  child: SlideTransition(position: _tabOffset, child: list),
-                );
-              },
-            ),
+                    },
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
+    );
+    if (!desktop) return layout;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () {
+          if (!controller.loading) unawaited(_add());
+        },
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
+          if (_scroll.hasClients) _scroll.jumpTo(0);
+          _searchFocus.requestFocus();
+        },
+      },
+      child: Focus(autofocus: true, child: layout),
     );
   }
 
@@ -601,6 +645,7 @@ class _CollectionPageState extends State<CollectionPage>
         const UpdateTile(home: true),
         TextField(
           controller: _search,
+          focusNode: _searchFocus,
           onChanged: controller.search,
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
@@ -684,6 +729,66 @@ class _CollectionPageState extends State<CollectionPage>
         ),
         if (batch != null) _BatchStatus(batch),
       ],
+    );
+  }
+}
+
+class _CollectionSidebar extends StatelessWidget {
+  const _CollectionSidebar({
+    required this.selected,
+    required this.onSelect,
+    required this.onBackup,
+  });
+
+  final int selected;
+  final ValueChanged<int> onSelect;
+  final VoidCallback? onBackup;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 0, 16),
+      child: SizedBox(
+        width: 204,
+        child: Card(
+          color: colors.surfaceContainerLowest.withValues(alpha: .9),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: NavigationRail(
+                    extended: true,
+                    minExtendedWidth: 160,
+                    backgroundColor: Colors.transparent,
+                    selectedIndex: selected,
+                    onDestinationSelected: onSelect,
+                    destinations: const [
+                      NavigationRailDestination(
+                        icon: Icon(Icons.bookmarks_outlined),
+                        selectedIcon: Icon(Icons.bookmarks_rounded),
+                        label: Text('工具收藏'),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.chat_bubble_outline_rounded),
+                        selectedIcon: Icon(Icons.chat_bubble_rounded),
+                        label: Text('提示词'),
+                      ),
+                    ],
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.backup_outlined),
+                  title: const Text('备份与恢复'),
+                  onTap: onBackup,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1504,7 +1609,6 @@ class _SelectionPage extends StatefulWidget {
 }
 
 class _SelectionPageState extends State<_SelectionPage> {
-  static const _channel = MethodChannel('app.toolcollection/backup');
   List<Entry> _rows = const [];
   final _selected = <int>{};
   bool _includeNotes = false;
@@ -1576,9 +1680,7 @@ class _SelectionPageState extends State<_SelectionPage> {
           notes: _includeNotes,
           promptText: _includePrompt,
         );
-        final saved = await _channel.invokeMethod<bool>('exportMarkdown', {
-          'data': data,
-        });
+        final saved = await saveCollectionFile(data, markdown: true);
         if (mounted && saved == true) _message(context, 'Markdown 清单已导出。');
       } else if (await _allowOrganization(context, _controller)) {
         await _controller.runBatch(
@@ -1729,7 +1831,6 @@ class _BackupPage extends StatefulWidget {
 }
 
 class _BackupPageState extends State<_BackupPage> {
-  static const _channel = MethodChannel('app.toolcollection/backup');
   bool _busy = false;
 
   Future<void> _backup(bool exporting) async {
@@ -1737,12 +1838,10 @@ class _BackupPageState extends State<_BackupPage> {
     try {
       if (exporting) {
         final data = await widget.controller.store.exportBackup();
-        final saved = await _channel.invokeMethod<bool>('export', {
-          'data': data,
-        });
+        final saved = await saveCollectionFile(data);
         if (saved == true && mounted) _message(context, '备份已导出。');
       } else {
-        final data = await _channel.invokeMethod<String>('import');
+        final data = await chooseBackup();
         if (data != null && mounted) {
           final preview = await widget.controller.store.previewBackup(data);
           if (!mounted) return;
